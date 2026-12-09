@@ -1,388 +1,294 @@
-# 📊 QueryChat: Chat with Any Database
+# AgentHealthMate — 自然语言驱动的个人健康数据分析 Agent
 
-QueryChat turns plain-English questions into safe, read-only database queries, runs them, and shows the answer as text, a table or a chart. It is a **FastAPI + Next.js** application with login, saved chat sessions, and a **self-correcting agent** that retries failed queries (up to 3 times) before giving up.
+<p align="center">
+  <strong>基于 LangGraph + FastAPI 的个人健康数据分析系统</strong>
+</p>
 
-Connect SQLite, PostgreSQL, MySQL, SQL Server, MongoDB and other non-vector databases through **one URL field**.
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.12-blue" />
+  <img src="https://img.shields.io/badge/FastAPI-Backend-green" />
+  <img src="https://img.shields.io/badge/LangGraph-Agent-orange" />
+  <img src="https://img.shields.io/badge/SQLAlchemy-Async-red" />
+  <img src="https://img.shields.io/badge/Status-Developing-yellow" />
+</p>
 
----
+## 1. 项目简介
 
-## 🎥 Watch the Demo
+AgentHealthMate 是一个基于大语言模型和 LangGraph 构建的个人健康数据分析 Agent。
 
-**[▶ Watch the demo of the current FastAPI + Next.js app](demo/QueryChat_demo.mp4)** (2:14). GitHub plays the file in the browser once you open it.
+用户可以通过自然语言提出健康数据查询需求，例如：
 
-<details>
-<summary>Original Streamlit demo</summary>
+- 最近一个月的平均睡眠时长是多少？
+- 最近一周的体重有什么变化？
+- 帮我统计最近一个月的运动情况。
+- 分析一下最近一段时间的心率记录。
 
-<video src="https://github.com/user-attachments/assets/47841152-1b70-4bbe-98fc-d0ea1c0f8023" controls="controls" style="max-width: 100%;">
-  Your browser does not support the video tag.
-</video>
+系统通过大模型识别用户查询意图，提取数据类型和时间范围，再调用后端健康数据服务获取对应记录，最后结合实际查询结果生成自然语言分析回答。
 
-_If the video does not load, [view it directly here](https://github.com/user-attachments/assets/47841152-1b70-4bbe-98fc-d0ea1c0f8023)._
+项目重点探索 **如何将大模型的自然语言理解能力与确定性的后端数据查询服务结合**，构建可控、可验证的 Agent 工作流。
 
-</details>
+## 2. 核心功能
 
----
+### 自然语言健康数据分析
 
-## ✨ Features
+支持以下健康数据类型：
 
-**Chat and results**
-- Ask in plain English; follow-up questions use the earlier turns, including the SQL that was run.
-- Answers are rendered as **Markdown**, with the generated query and the attempt trace in a collapsible block.
-- Results show as a **table** or a **bar, line or pie chart**, with pickers for the label and value columns.
-- **Export** any result as CSV or JSON. CSV is Excel-safe (BOM, and cells that start with `=`, `+`, `-` or `@` are neutralised).
-- **Dark and light themes**, following your system setting until you choose one.
-- Streaming progress, a **Stop** button, and partial results saved if you cancel.
+| 数据类型 | 支持内容 |
+|---|---|
+| 睡眠数据 | 睡眠时长、睡眠质量 |
+| 体重数据 | 体重记录、体重变化 |
+| 运动数据 | 运动类型、运动时长、消耗热量 |
+| 心率数据 | 心率记录 |
+| 健康汇总 | 多维度健康数据统计 |
 
-**Agent**
-- Graph-structured loop: `load schema → generate → validate → execute → summarize`, with a **retry gate** (default 3, ceiling 5) that feeds the error back to the model.
-- Retries parse errors, execution errors, duplicate queries and one empty-result case. It does **not** retry security violations, connection errors or schema failures.
-- Works with reasoning models (e.g. `gpt-6-luna`) and classic models: `temperature=0` is sent only where the model accepts it.
+### Agent 意图识别
 
-**Databases**
-- SQL through SQLAlchemy (SQLite, PostgreSQL, MySQL/MariaDB, SQL Server, Oracle) and MongoDB through a dedicated adapter.
-- Connection URLs are encrypted at rest and never logged or returned by the API.
-- A new adapter is one class plus one registry entry.
+通过大模型解析用户问题，提取结构化查询条件：
 
-**Accounts and operations**
-- Register and login with Argon2 password hashes and JWT in an HTTP-only cookie.
-- Chat sessions, messages and connections are stored per user.
-- Alembic migrations run automatically at startup.
-- Rotating `server.log` with a request id on every line.
-- Per-connection concurrency limits and timeouts so one user can't exhaust a database.
+- `data_types`：需要查询的数据类型
+- `start_date`：查询开始日期
+- `end_date`：查询结束日期
+- `analysis_type`：汇总、趋势或明细分析
 
----
+使用 Pydantic 定义 `HealthQueryIntent`，对模型输出进行结构化校验，并对显式数据类型和日期表达进行规则修正。
 
-## 🏗 Architecture
+### 健康数据查询与统计
 
-![Architecture](architecture/architecture.svg)
+通过 `HealthService` 封装健康数据查询逻辑：
 
-```text
-Browser (Next.js, React)
-   │  /api/*  (proxied by Next rewrites, cookie auth, SSE for chat)
-   ▼
-FastAPI  ── routers ──► services ──► agent (LangGraph) ──► adapters ──► user databases
-                           │                 │
-                           │                 └─► OpenAI (SQL generation and summary)
-                           └─► app database (SQLite/Postgres via SQLAlchemy + Alembic)
-```
+- 基于 SQLAlchemy AsyncSession 实现异步数据库查询。
+- 根据用户 ID 隔离不同用户的健康记录。
+- 支持指定日期范围查询。
+- 对睡眠、体重、运动和心率数据进行汇总统计。
+- 将数据库记录转换为可序列化的数据结构，供 Agent 后续处理。
 
-| Layer | Folder | Responsibility |
-| --- | --- | --- |
-| Routers | `backend/app/routers` | HTTP only: validation, auth dependency, status codes |
-| Services | `backend/app/services` | Business logic: auth, connections, sessions, chat runs, export, `QueryRunner`, `RunGuard` |
-| Agent | `backend/app/agent` | LangGraph state, nodes, LLM wrapper, events |
-| Adapters | `backend/app/adapters` | One class per database family behind a common interface, URL policy, SQLite path resolver, pooling |
-| Core | `backend/app/core` | Settings, security (hashing, JWT, encryption), errors, logging |
-| DB | `backend/app/db` | App models and Alembic bootstrap |
+### 基于实际数据生成回答
 
-### Agentic graph
+将用户问题、查询意图和数据库结果传递给大模型，生成自然语言分析结果。
+
+回答过程遵循以下约束：
+
+- 仅依据实际查询到的数据回答。
+- 没有数据时明确告知用户。
+- 数据不足时不强行推断。
+- 不将相关性描述为因果关系。
+- 不提供疾病诊断或治疗方案。
+
+## 3. Agent 工作流
+
+项目使用 LangGraph 的 `StateGraph` 构建健康数据分析工作流。
 
 ```mermaid
 flowchart TD
-    S([Start]) --> LS[load_schema]
-    LS -->|schema ok| G[generate<br/>LLM writes the query]
-    LS -->|schema failed| F[fail<br/>explain the last problem]
-    G --> V[validate<br/>sqlglot AST / Mongo allowlist]
-    V -->|valid| E[execute<br/>read-only, timeout, row cap]
-    V -->|invalid or unsafe| RG{retry_gate}
-    E -->|rows returned| SUM[summarize<br/>short answer]
-    E -->|error, duplicate, empty once| RG
-    RG -->|retryable and retry_count < max_retries| G
-    RG -->|exhausted or non-retryable| F
-    SUM --> X([END])
-    F --> X
-
-    classDef llm fill:#e0e7ff,stroke:#4f46e5,color:#1c1e2b;
-    classDef guard fill:#fef3c7,stroke:#d97706,color:#1c1e2b;
-    classDef bad fill:#fee2e2,stroke:#c0262d,color:#1c1e2b;
-    class G,SUM llm;
-    class V,RG guard;
-    class F bad;
+    A([用户输入自然语言问题]) --> B[Analyze：意图识别]
+    B --> C{意图识别成功？}
+    C -->|否| E([返回错误信息])
+    C -->|是| D[Fetch：查询健康数据]
+    D --> F{数据查询成功？}
+    F -->|否| E
+    F -->|是| G[Answer：生成分析回答]
+    G --> H([返回自然语言结果])
 ```
 
-Blue nodes call the LLM, amber nodes are deterministic guards, and red is the failure exit. Each correction feeds the error and every earlier failed query back into `generate`, up to `AGENT_MAX_RETRIES` (default 3).
+### 节点职责
 
-1. **Load schema:** a structured `SchemaInfo` (tables, columns, keys) is read once and rendered into the prompt.
-2. **Generate:** the model writes one query, using recent history and the schema.
-3. **Validate:** SQL is parsed with `sqlglot` and must be a single `SELECT` or `WITH`. Mongo pipelines are checked against a stage allowlist.
-4. **Execute:** runs read-only with a timeout and row cap.
-5. **Summarize:** a fast model writes a short answer. Failed attempts are recorded in the message so the UI can show them.
+| 节点 | 主要职责 |
+|---|---|
+| `analyze` | 调用大模型识别查询意图，提取数据类型和时间范围 |
+| `fetch` | 根据结构化意图调用 HealthService 查询数据库 |
+| `answer` | 将查询结果交给大模型，生成自然语言回答 |
 
-More detail: [agent-flow.md](architecture/agent-flow.md), [architecture.md](architecture/architecture.md), [concurrency.md](architecture/concurrency.md).
+### 状态流转
 
-### Security
+通过 `HealthAgentState` 在节点之间传递上下文：
 
-| Risk | Control |
-| --- | --- |
-| LLM emits writes or DDL | AST allowlist, Mongo operator scan, and a read-only session at the database (SQLite `mode=ro` and `query_only`, Postgres/MySQL read-only transactions) |
-| SSRF or local file access | `UrlPolicy` blocks non-public IPs and restricts SQLite paths when `ALLOW_PRIVATE_HOSTS=false` |
-| Credential leak | Connection URLs encrypted with Fernet; never logged or returned |
-| Account abuse | Argon2id hashing, HTTP-only cookie, per-user ownership checks on every resource |
-| CSV injection | Formula characters neutralised on export |
+```python
+class HealthAgentState(TypedDict, total=False):
+    user_id: str
+    question: str
+    history: list[tuple[str, str]]
 
-Full table: [security.md](architecture/security.md). Run the app with `ALLOW_PRIVATE_HOSTS=false` if it is hosted for others.
+    intent: HealthQueryIntent
+    health_data: dict[str, Any]
 
----
+    answer: str
+    status: HealthAgentStatus
+    error: str
+```
 
-## 📂 Project Structure
+通过条件边根据节点执行状态决定后续流程，避免意图识别或数据查询失败后继续执行无效节点。
+
+## 4. 技术架构
 
 ```text
-QueryChat/
+Frontend
+   │
+   │ HTTP / SSE
+   ▼
+FastAPI Backend
+   │
+   ├── Routers
+   │     ├── Authentication
+   │     ├── Connections
+   │     └── Sessions
+   │
+   ├── Services
+   │     ├── AuthService
+   │     ├── SessionService
+   │     └── HealthService
+   │
+   ├── Agent
+   │     ├── HealthAgentGraph
+   │     ├── HealthAgentNodes
+   │     ├── HealthAgentLLM
+   │     └── HealthAgentState
+   │
+   └── Database
+         ├── User
+         ├── SleepRecord
+         ├── WeightRecord
+         ├── ExerciseRecord
+         └── HeartRateRecord
+```
+
+## 5. 技术栈
+
+| 模块 | 技术 |
+|---|---|
+| 后端框架 | Python、FastAPI |
+| Agent 工作流 | LangGraph |
+| 大模型调用 | LangChain、ChatOpenAI 兼容接口 |
+| 数据校验 | Pydantic |
+| ORM | SQLAlchemy 2.x |
+| 数据库迁移 | Alembic |
+| 数据库 | SQLite |
+| 前端 | Next.js、React、TypeScript |
+| 异步处理 | asyncio、AsyncSession |
+| 测试 | pytest、pytest-asyncio |
+
+## 6. 项目结构
+
+```text
+AgentHealthMate/
 ├── backend/
-│   ├── app/                 # FastAPI app (routers, services, agent, adapters, core, db)
-│   ├── alembic/             # Migrations (0001_initial)
-│   ├── evals/               # Spider benchmark runner and scoring
-│   ├── scripts/gen_keys.py  # Generates SECRET_KEY and ENCRYPTION_KEY
-│   ├── tests/               # pytest suite
-│   ├── logs/                # server.log (git-ignored)
+│   ├── app/
+│   │   ├── adapters/       # 数据库适配器
+│   │   ├── agent/          # Agent 工作流与节点
+│   │   │   ├── health_graph.py
+│   │   │   ├── health_nodes.py
+│   │   │   ├── health_llm.py
+│   │   │   └── health_state.py
+│   │   ├── core/           # 配置、安全、日志与异常处理
+│   │   ├── db/             # 数据库模型与连接
+│   │   ├── routers/        # API 路由
+│   │   └── services/       # 业务服务
+│   │       └── health_service.py
+│   ├── alembic/            # 数据库迁移
+│   ├── scripts/            # 数据生成与辅助脚本
+│   ├── tests/              # 自动化测试
 │   ├── .env.example
 │   └── requirements.txt
-├── frontend/                # Next.js (App Router, TypeScript, Recharts)
-│   └── src/{app,components,hooks,lib}
-├── architecture/            # Design docs, API reference, security, suggestions
-├── demo/QueryChat_demo.mp4  # Demo video (compressed, 2:14)
-├── app.py, graph.py         # Original Streamlit version (legacy)
+│
+├── frontend/               # Next.js 前端
+├── architecture/           # 架构与设计文档
+├── demo/                   # 项目演示视频
+├── app.py                  # 原始 Streamlit 版本
+├── graph.py                # 原始工作流
 └── README.md
 ```
 
----
+## 7. 本地运行
 
-## ⚙️ Setup
+### 环境要求
 
-**Requirements:** Python 3.12 (the version it is developed and tested on), Node.js 18+, an OpenAI API key.
+- Python 3.12
+- Node.js 18+
+- 可用的大模型 API Key
 
-### 1. Backend (http://localhost:8000)
+### 7.1 启动后端
 
-```bash
+```powershell
 cd backend
+
 python -m venv .venv
-.venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
+.venv\Scripts\activate
+
 pip install -r requirements.txt
-copy .env.example .env            # macOS/Linux: cp .env.example .env
-python scripts/gen_keys.py        # paste the two keys into .env
+
+Copy-Item .env.example .env
+
+python scripts/gen_keys.py
+```
+
+将密钥生成脚本输出的 `SECRET_KEY` 和 `ENCRYPTION_KEY` 填入 `.env`，并配置大模型参数。
+
+后端配置项以 `app/core/config.py` 为准，包括：
+
+```env
+SECRET_KEY=your_secret_key
+ENCRYPTION_KEY=your_fernet_key
+
+APP_DATABASE_URL=sqlite+aiosqlite:///./querychat.db
+
+OPENAI_API_KEY=your_api_key
+LLM_BASE_URL=your_base_url
+LLM_MODEL=deepseek-chat
+```
+
+启动服务：
+
+```powershell
 uvicorn app.main:get_app --factory --reload --port 8000
 ```
 
-Set `OPENAI_API_KEY` in `.env`. Install a driver only for the databases you use:
+### 7.2 启动前端
 
-| Database | Driver |
-| --- | --- |
-| PostgreSQL | `pip install "psycopg[binary]"` |
-| MySQL / MariaDB | `pip install pymysql` |
-| SQL Server | `pip install pyodbc` |
-| Oracle | `pip install oracledb` |
-| SQLite, MongoDB | included |
+打开新的终端：
 
-### 2. Frontend (http://localhost:3000)
-
-```bash
+```powershell
 cd frontend
+
 npm install
 npm run dev
 ```
 
-Open http://localhost:3000, register, add a database, and start chatting. Chat is ready as soon as a database is added.
-
-### Configuration (`backend/.env`)
-
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `SECRET_KEY`, `ENCRYPTION_KEY` | none | JWT signing and connection-URL encryption (generate with `scripts/gen_keys.py`) |
-| `APP_DATABASE_URL` | `sqlite+aiosqlite:///./querychat.db` | The app's own database (relative paths resolve inside `backend/`) |
-| `DB_BOOTSTRAP` | `migrate` | `migrate` runs Alembic at startup; `create_all` is for throwaway DBs |
-| `OPENAI_API_KEY` | none | LLM access |
-| `LLM_MODEL`, `LLM_FAST_MODEL` | `gpt-4o-mini` | Query model and summary model |
-| `AGENT_MAX_RETRIES` | `3` | Self-correction attempts (ceiling 5) |
-| `ALLOW_PRIVATE_HOSTS` | `true` | Set `false` when hosting for others |
-| `SQLITE_ALLOWED_DIR` | empty | Restricts SQLite files when private hosts are blocked |
-| `CORS_ORIGINS`, `COOKIE_SECURE` | localhost, `false` | Set `COOKIE_SECURE=true` behind HTTPS |
-| `LOG_LEVEL`, `LOG_TO_FILE`, `LOG_DIR`, `LOG_MAX_MB`, `LOG_BACKUPS` | `INFO`, `true`, `backend/logs`, `5`, `5` | Logging |
-
----
-
-## 🔌 Connecting a Database
-
-Paste one URL into **Add database** and press **Test**, then **Save**.
-
-| Database | Example URL |
-| --- | --- |
-| SQLite | `sqlite:///C:/data/chinook.db` |
-| PostgreSQL | `postgresql://user:pass@host:5432/dbname` |
-| MySQL | `mysql://user:pass@host:3306/dbname` |
-| SQL Server | `mssql://user:pass@host:1433/dbname` |
-| MongoDB | `mongodb://user:pass@host:27017/dbname` |
-
-**SQLite notes:** use an absolute path (backslashes and quotes are tolerated). Relative paths resolve against the folder the backend runs in. Files are opened read-only, and a missing file gives a clear error instead of creating an empty database.
-
-Use a **read-only database user** where you can. The app also enforces read-only access, as a second layer.
-
----
-
-## 🔍 Logs
-
-`backend/logs/server.log` rotates at `LOG_MAX_MB` and keeps `LOG_BACKUPS` files.
+访问：
 
 ```text
-2026-10-29 00:49:29,450 INFO querychat.chat   [b311273302c9] run start session=... question_chars=47 history=0
-2026-10-29 00:49:35,617 INFO querychat.chat   [b311273302c9] run end session=... status=ok attempts=1 rows=2 ms=6156
-2026-10-29 00:49:35,644 INFO querychat.access [c8dbb41d1616] GET /api/sessions -> 200 (7 ms)
+http://localhost:3000
 ```
 
-Every response carries an `X-Request-ID` header, and an unexpected 500 returns that id, so any error can be found in the log. URLs, passwords and question text are never logged.
+## 8. 测试
 
----
+后端测试：
 
-## 🔌 API
-
-All routes are under `/api` and need the login cookie except register and login. Full reference: [api.md](architecture/api.md).
-
-| Area | Routes |
-| --- | --- |
-| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` |
-| Connections | `POST /connections/test`, `POST /connections`, `GET /connections`, `GET /connections/{id}/schema`, `DELETE /connections/{id}` |
-| Sessions | `POST /sessions`, `GET /sessions`, `GET /sessions/{id}`, `DELETE /sessions/{id}` |
-| Chat | `POST /sessions/{id}/chat` (server-sent events) |
-| Export | `GET /sessions/{id}/messages/{message_id}/export?format=csv\|json` |
-
----
-
-## 🧪 Testing and Evaluation
-
-```bash
+```powershell
 cd backend
-python -m pytest -q                      # unit and API tests (73)
-cd ../frontend
-npx tsc --noEmit && npm run build        # typecheck and production build
+python -m pytest -q
 ```
 
-**Spider benchmark.** `evals/run_spider.py` measures execution accuracy on the [Spider](https://yale-lily.github.io/spider) dev set (1,034 questions, 20 databases). It uses the app's own agent and validator, and scores results order-insensitively unless the gold SQL has `ORDER BY`.
+前端类型检查与构建：
 
-```bash
-cd backend
-# Validate the gold SQL only, with no LLM calls
-python -m evals.run_spider --data <path-to>\spider_data --gold-check
-
-# Cheap sample: 40 questions, no retries
-python -m evals.run_spider --data <path-to>\spider_data --sample 40 --max-retries 0 --concurrency 4 --max-cost 0.25
-
-# Full run with self-correction
-python -m evals.run_spider --data <path-to>\spider_data --sample 0 --max-retries 3 --concurrency 6 --max-cost 1
+```powershell
+cd frontend
+npx tsc --noEmit
+npm run build
 ```
 
-`--data` is the folder that contains `database/` and `dev.json`. Results go to `backend/evals/results/` as JSONL, with accuracy by category and database, tokens, and cost. Evals measure generation only, so no summary calls are made.
+## 9. 后续规划
 
-### 📈 Results on a Spider subset: with and without self-correction
+- 完善健康数据分析与多轮对话体验。
+- 增加 Prompt Injection 等 Agent 安全测试场景。
+- 增加用户越权访问、异常参数等边界测试。
+- 完善 Agent 执行日志与结构化安全分析记录。
+- 优化 Agent 异常处理与测试评估体系。
 
-Run: every dev question from six Spider databases (`battle_death`, `course_teach`, `network_1`, `real_estate_properties`, `tvshow`, `voter_1`), 183 questions, with `gpt-6-luna`. The same questions were run twice, once with a single attempt and once with up to 3 correction retries.
+> 以上为后续规划，不代表相关功能已经全部实现。
 
-```bash
-python -m evals.run_spider --data <path-to>\spider_data --sample 0 --db voter_1 tvshow battle_death course_teach network_1 real_estate_properties --max-retries 0 --concurrency 4 --out evals\results\spider_hard_retries0.jsonl
-python -m evals.run_spider --data <path-to>\spider_data --sample 0 --db voter_1 tvshow battle_death course_teach network_1 real_estate_properties --max-retries 3 --concurrency 4 --out evals\results\spider_hard_retries3.jsonl
-```
+## 10. 项目说明
 
-| Metric | No retries | Self-correction (3 retries) |
-| --- | --- | --- |
-| Questions | 183 | 183 |
-| **Execution accuracy** | **138 / 183 = 75.4%** | **149 / 183 = 81.4%** |
-| Attempts per question | 183 × 1 | 173 × 1, 10 × 2 |
-| Median latency | 2.1 s | 2.3 s |
-| Tokens in / out | 30,486 / 19,996 (12,788 reasoning) | 33,201 / 24,516 (16,775 reasoning) |
-| Average tokens per question | 276 | 315 |
-| Total cost | $0.0252 | $0.0289 |
+本项目用于个人健康数据管理与分析，不构成医疗诊断、治疗建议或专业医疗服务。
 
-**By query type**
+## License
 
-| Category | No retries | Self-correction |
-| --- | --- | --- |
-| simple | 67 / 79 (85%) | 72 / 79 (91%) |
-| group | 19 / 26 (73%) | 20 / 26 (77%) |
-| join | 34 / 50 (68%) | 35 / 50 (70%) |
-| set_op | 10 / 18 (56%) | 14 / 18 (78%) |
-| subquery | 8 / 10 (80%) | 8 / 10 (80%) |
-
-**By database**
-
-| Database | No retries | Self-correction |
-| --- | --- | --- |
-| tvshow | 51 / 62 (82%) | 55 / 62 (89%) |
-| battle_death | 13 / 16 (81%) | 13 / 16 (81%) |
-| course_teach | 24 / 30 (80%) | 24 / 30 (80%) |
-| network_1 | 38 / 56 (68%) | 43 / 56 (77%) |
-| real_estate_properties | 3 / 4 (75%) | 3 / 4 (75%) |
-| voter_1 | 9 / 15 (60%) | 11 / 15 (73%) |
-
-**How to read it**
-- Accuracy is **execution accuracy**: the predicted query's result set is compared with the gold query's result set, so different but equivalent SQL counts as correct.
-- Retries cost about 15% more tokens ($0.004 extra here). 10 questions were retried, all because the first query returned no rows. Of those, 7 ended correct.
-- Comparing the two runs question by question: 135 were right in both, 31 wrong in both, 14 changed from wrong to right and 3 from right to wrong.
-- **Most of the 6-point gap is run-to-run noise.** Only 4 of the net +11 came from the 10 retried questions. The other 173 were never retried, yet 10 improved and 3 got worse, because the model doesn't give the same SQL on every run. A fair estimate of the retry benefit is about +2 points, from a single run per setting.
-- The retry gate reacts to errors and empty results. It can't fix a query that runs, returns rows, and is wrong, which is probably the case for most of the 31 questions wrong in both runs.
-- Several misses come from Spider's gold labels, not the model. Examples: a case-sensitive `!=` on a lowercase literal, `LIMIT 1` where the question allows ties, and an inner join where a left join is arguably more complete. The real accuracy is probably higher than reported.
-- The gold SQL itself was checked separately: all 1,034 dev queries pass the validator, and 1,032 of 1,034 reproduce their own results (99.8%).
-
-An earlier 40-question stratified sample (`--sample 40 --max-retries 0`) scored 32 / 40 = 80.0% for $0.0065.
-
-The full 1,034-question run is not done yet:
-
-```bash
-python -m evals.run_spider --data <path-to>\spider_data --sample 0 --max-retries 3 --concurrency 6 --max-cost 1
-```
-
-### Example questions to try
-
-- *"Which artist has the most tracks?"* (the Chinook sample database, if you have it)
-- *"Show total revenue by country as a chart."*
-- *"For each room, show bookings, total nights and revenue, ordered by revenue."* (Spider `inn_1`)
-- *"Now only the King beds."* (a follow-up that relies on chat history)
-
----
-
-## 🧠 Tech Stack
-
-| Component | Technology |
-| --- | --- |
-| API | [FastAPI](https://fastapi.tiangolo.com), Pydantic v2, Uvicorn |
-| Agent | [LangGraph](https://github.com/langchain-ai/langgraph), [LangChain](https://github.com/langchain-ai/langchain) OpenAI |
-| SQL safety | [sqlglot](https://github.com/tobymao/sqlglot) AST validation |
-| Data | SQLAlchemy 2 (async), Alembic, PyMongo, SQLite by default for the app DB |
-| Auth | Argon2, PyJWT, Fernet (`cryptography`) |
-| Frontend | Next.js (App Router), React, TypeScript, [Recharts](https://recharts.org), react-markdown |
-| Tests | pytest, pytest-asyncio, httpx |
-
----
-
-## 🗺 Roadmap and Suggestions
-
-Done: multi-database connections, auth and sessions, self-correcting agent, Alembic, structured schema, `QueryRunner`, persist-on-cancel, CSV/JSON export, chart picker, dark mode, logging, Spider eval.
-
-Next, in rough order:
-
-1. Editable generated query, schema explorer with column descriptions, saved questions and history search.
-2. Dashboards that re-run on open and refresh on a schedule, and read-only share links.
-3. Answer critique step, token streaming, OAuth (Google, GitHub).
-4. Multi-database questions combined with DuckDB.
-5. Redis for rate limits and caches, a background worker for long queries, Docker Compose, CI.
-
-The full list, with reliability and operations ideas, is in [suggestions.md](architecture/suggestions.md).
-
----
-
-## 🕰 Legacy Streamlit version
-
-`app.py` and `graph.py` are the original single-user app: a LangGraph pipeline (generate SQL → execute → summarize) over a Chinook SQLite database (`chinook.db`, no longer bundled in the repo), with a Streamlit chat UI. They are kept for reference.
-
-```bash
-pip install streamlit langgraph langchain-openai sqlalchemy
-# .env: OPENAI_API_KEY=... and DATABASE_URL=sqlite:///chinook.db
-streamlit run app.py
-```
-
----
-
-## 📄 License
-
-Released under the [GNU General Public License v3.0](LICENSE).
-
----
-
-*Built for structured NL-to-SQL experimentation and agentic AI research.* 🚀
+本项目采用 GNU General Public License v3.0，详见 [LICENSE](LICENSE)。
