@@ -8,7 +8,12 @@ import pytest
 from app.agent.llm import OpenAIQueryLLM
 from app.agent.state import QueryRequest
 from app.core.errors import QueryValidationError
-from app.services.chat_service import HISTORY_SQL_CHARS, HISTORY_TEXT_CHARS, build_history
+
+from app.agent.history import (
+    HISTORY_SQL_CHARS,
+    HISTORY_TEXT_CHARS,
+    build_sql_history as build_history,
+)
 from app.services.export_service import export_result, safe_filename
 
 RESULT = {"columns": ["name", "note"], "rows": [["Ann", "=SUM(A1)"], ["Bo", None], ["Çé", "a,b\n\"c\""]]}
