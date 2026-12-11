@@ -27,7 +27,7 @@ export default function ChatPage() {
         messages={w.messages}
         progress={w.progress}
         busy={w.busy}
-        disabled={w.connections.length === 0}
+        disabled={false}
         error={w.error}
         onSend={w.send}
         onStop={w.stop}

@@ -1,5 +1,7 @@
+
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,10 +14,120 @@ from app.db.models import (
 
 
 class HealthService:
-    """个人健康数据查询服务。"""
+    """个人健康数据管理服务。"""
 
     def __init__(self, db: AsyncSession) -> None:
         self._db = db
+
+    # =========================
+    # 新增：睡眠记录
+    # =========================
+
+    async def create_sleep_record(
+        self,
+        user_id: str,
+        sleep_date: date,
+        duration_hours: float,
+        quality: str,
+    ) -> SleepRecord:
+        record = SleepRecord(
+            user_id=user_id,
+            sleep_date=sleep_date,
+            duration_hours=duration_hours,
+            quality=quality,
+        )
+
+        try:
+            self._db.add(record)
+            await self._db.commit()
+            await self._db.refresh(record)
+            return record
+        except Exception:
+            await self._db.rollback()
+            raise
+
+    # =========================
+    # 新增：体重记录
+    # =========================
+
+    async def create_weight_record(
+        self,
+        user_id: str,
+        recorded_at: datetime,
+        weight_kg: float,
+    ) -> WeightRecord:
+        record = WeightRecord(
+            user_id=user_id,
+            recorded_at=recorded_at,
+            weight_kg=weight_kg,
+        )
+
+        try:
+            self._db.add(record)
+            await self._db.commit()
+            await self._db.refresh(record)
+            return record
+        except Exception:
+            await self._db.rollback()
+            raise
+
+    # =========================
+    # 新增：运动记录
+    # =========================
+
+    async def create_exercise_record(
+        self,
+        user_id: str,
+        exercise_type: str,
+        duration_minutes: int,
+        calories: float | None,
+        recorded_at: datetime,
+    ) -> ExerciseRecord:
+        record = ExerciseRecord(
+            user_id=user_id,
+            exercise_type=exercise_type,
+            duration_minutes=duration_minutes,
+            calories=calories,
+            recorded_at=recorded_at,
+        )
+
+        try:
+            self._db.add(record)
+            await self._db.commit()
+            await self._db.refresh(record)
+            return record
+        except Exception:
+            await self._db.rollback()
+            raise
+
+    # =========================
+    # 新增：心率记录
+    # =========================
+
+    async def create_heart_rate_record(
+        self,
+        user_id: str,
+        recorded_at: datetime,
+        heart_rate: int,
+    ) -> HeartRateRecord:
+        record = HeartRateRecord(
+            user_id=user_id,
+            recorded_at=recorded_at,
+            heart_rate=heart_rate,
+        )
+
+        try:
+            self._db.add(record)
+            await self._db.commit()
+            await self._db.refresh(record)
+            return record
+        except Exception:
+            await self._db.rollback()
+            raise
+
+    # =========================
+    # 查询：睡眠记录
+    # =========================
 
     async def get_sleep_records(
         self,
@@ -23,9 +135,6 @@ class HealthService:
         start_date: date | None = None,
         end_date: date | None = None,
     ) -> list[SleepRecord]:
-        """查询指定用户在日期范围内的睡眠记录。"""
-
-        # 默认查询最近30天
         if end_date is None:
             end_date = date.today()
 
@@ -33,7 +142,7 @@ class HealthService:
             start_date = end_date - timedelta(days=29)
 
         if start_date > end_date:
-            raise ValueError("开始日期不能晚于结束日期")
+            raise ValueError("开始日期不能晚于结束日期。")
 
         statement = (
             select(SleepRecord)
@@ -48,6 +157,9 @@ class HealthService:
         result = await self._db.scalars(statement)
         return list(result.all())
 
+    # =========================
+    # 查询：体重记录
+    # =========================
 
     async def get_weight_records(
         self,
@@ -55,8 +167,6 @@ class HealthService:
         start_date: date | None = None,
         end_date: date | None = None,
     ) -> list[WeightRecord]:
-        """查询指定用户在日期范围内的体重记录。"""
-
         if end_date is None:
             end_date = date.today()
 
@@ -64,10 +174,12 @@ class HealthService:
             start_date = end_date - timedelta(days=29)
 
         if start_date > end_date:
-            raise ValueError("开始日期不能晚于结束日期")
+            raise ValueError("开始日期不能晚于结束日期。")
 
         start_time = datetime.combine(
-            start_date, time.min, tzinfo=timezone.utc
+            start_date,
+            time.min,
+            tzinfo=timezone.utc,
         )
         end_time = datetime.combine(
             end_date + timedelta(days=1),
@@ -88,14 +200,16 @@ class HealthService:
         result = await self._db.scalars(statement)
         return list(result.all())
 
+    # =========================
+    # 查询：运动记录
+    # =========================
+
     async def get_exercise_records(
         self,
         user_id: str,
         start_date: date | None = None,
         end_date: date | None = None,
     ) -> list[ExerciseRecord]:
-        """查询指定用户在日期范围内的运动记录。"""
-
         if end_date is None:
             end_date = date.today()
 
@@ -103,10 +217,12 @@ class HealthService:
             start_date = end_date - timedelta(days=29)
 
         if start_date > end_date:
-            raise ValueError("开始日期不能晚于结束日期")
+            raise ValueError("开始日期不能晚于结束日期。")
 
         start_time = datetime.combine(
-            start_date, time.min, tzinfo=timezone.utc
+            start_date,
+            time.min,
+            tzinfo=timezone.utc,
         )
         end_time = datetime.combine(
             end_date + timedelta(days=1),
@@ -127,14 +243,16 @@ class HealthService:
         result = await self._db.scalars(statement)
         return list(result.all())
 
+    # =========================
+    # 查询：心率记录
+    # =========================
+
     async def get_heart_rate_records(
         self,
         user_id: str,
         start_date: date | None = None,
         end_date: date | None = None,
     ) -> list[HeartRateRecord]:
-        """查询指定用户在日期范围内的心率记录。"""
-
         if end_date is None:
             end_date = date.today()
 
@@ -142,10 +260,12 @@ class HealthService:
             start_date = end_date - timedelta(days=29)
 
         if start_date > end_date:
-            raise ValueError("开始日期不能晚于结束日期")
+            raise ValueError("开始日期不能晚于结束日期。")
 
         start_time = datetime.combine(
-            start_date, time.min, tzinfo=timezone.utc
+            start_date,
+            time.min,
+            tzinfo=timezone.utc,
         )
         end_time = datetime.combine(
             end_date + timedelta(days=1),
@@ -166,14 +286,16 @@ class HealthService:
         result = await self._db.scalars(statement)
         return list(result.all())
 
+    # =========================
+    # 汇总：个人健康数据
+    # =========================
+
     async def get_health_summary(
         self,
         user_id: str,
         start_date: date | None = None,
         end_date: date | None = None,
     ) -> dict[str, Any]:
-        """统计指定用户在日期范围内的健康数据。"""
-
         if end_date is None:
             end_date = date.today()
 
@@ -181,9 +303,8 @@ class HealthService:
             start_date = end_date - timedelta(days=29)
 
         if start_date > end_date:
-            raise ValueError("开始日期不能晚于结束日期")
+            raise ValueError("开始日期不能晚于结束日期。")
 
-        # 1. 查询四类健康数据
         sleep_records = await self.get_sleep_records(
             user_id, start_date, end_date
         )
@@ -197,7 +318,6 @@ class HealthService:
             user_id, start_date, end_date
         )
 
-        # 2. 计算平均睡眠时长
         avg_sleep_hours = (
             round(
                 sum(item.duration_hours for item in sleep_records)
@@ -207,7 +327,6 @@ class HealthService:
             if sleep_records else None
         )
 
-        # 3. 计算平均体重和体重变化
         avg_weight_kg = (
             round(
                 sum(item.weight_kg for item in weight_records)
@@ -226,12 +345,10 @@ class HealthService:
             if len(weight_records) >= 2 else None
         )
 
-        # 4. 计算累计运动时长
         total_exercise_minutes = sum(
             item.duration_minutes for item in exercise_records
         )
 
-        # 5. 计算平均心率
         avg_heart_rate = (
             round(
                 sum(item.heart_rate for item in heart_rate_records)
@@ -241,7 +358,6 @@ class HealthService:
             if heart_rate_records else None
         )
 
-        # 6. 返回结构化统计结果
         return {
             "period": {
                 "start_date": start_date.isoformat(),

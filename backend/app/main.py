@@ -19,8 +19,8 @@ from app.core.errors import (
 )
 from app.db.migrate import migrate
 from app.db.models import init_schema
-from app.routers import auth, connections, sessions
 
+from app.routers import auth, connections, health as health_data, sessions
 logger = logging.getLogger("querychat.app")
 
 _STATUS = {
@@ -66,7 +66,12 @@ def create_app(container: Container | None = None) -> FastAPI:
         logger.warning("%s on %s %s: %s", type(exc).__name__, request.method, request.url.path, exc)
         return JSONResponse({"detail": str(exc)}, status_code=status)
 
-    for router in (auth.router, connections.router, sessions.router):
+    for router in (
+        auth.router,
+        connections.router,
+        sessions.router,
+        health_data.router,
+    ):
         app.include_router(router, prefix="/api")
 
     @app.get("/api/health")

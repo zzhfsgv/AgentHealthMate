@@ -10,6 +10,7 @@ const ACTIVE_KEY = "querychat.activeSession";
 /** All workspace state and actions (connections, sessions, active chat, streaming). */
 export function useWorkspace() {
   const router = useRouter();
+
   const [user, setUser] = useState<User | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -18,12 +19,20 @@ export function useWorkspace() {
   const [progress, setProgress] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const abort = useRef<AbortController | null>(null);
 
   const handleError = useCallback(
     (err: unknown) => {
-      if (err instanceof ApiError && err.status === 401) return router.replace("/login");
-      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (err instanceof ApiError && err.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+
       setError(err instanceof Error ? err.message : "Something went wrong.");
     },
     [router],
@@ -32,8 +41,10 @@ export function useWorkspace() {
   const openSession = useCallback(
     async (id: string) => {
       setError(null);
+
       try {
         const detail = await api.session(id);
+
         setActiveId(id);
         setMessages(detail.messages);
         localStorage.setItem(ACTIVE_KEY, id);
@@ -45,37 +56,63 @@ export function useWorkspace() {
     [handleError],
   );
 
-  /** Creates a chat for the connection and opens it. Returns the new session id. */
+  /** Creates a chat session, optionally associated with a database connection. */
   const startChat = useCallback(
-    async (connectionId: string): Promise<string> => {
+    async (connectionId: string | null): Promise<string> => {
       const session = await api.createSession(connectionId);
+
       setSessions((prev) => [session, ...prev]);
+
       await openSession(session.id);
+
       return session.id;
     },
     [openSession],
   );
 
+  // Initialize the workspace and restore the previous session.
   useEffect(() => {
+    let cancelled = false;
+
     (async () => {
       try {
-        const [me, conns, sess] = await Promise.all([api.me(), api.connections(), api.sessions()]);
+        const [me, conns, sess] = await Promise.all([
+          api.me(),
+          api.connections(),
+          api.sessions(),
+        ]);
+
+        if (cancelled) return;
+
         setUser(me);
         setConnections(conns);
         setSessions(sess);
+
         const saved = localStorage.getItem(ACTIVE_KEY);
         const initial = sess.find((s) => s.id === saved) ?? sess[0];
-        if (initial) await openSession(initial.id);
-        else if (conns.length > 0) await startChat(conns[conns.length - 1].id);
+
+        if (initial) {
+          await openSession(initial.id);
+        } else {
+          // Health Agent sessions do not require a database connection.
+          await startChat(null);
+        }
       } catch (err) {
-        handleError(err);
+        if (!cancelled) {
+          handleError(err);
+        }
       }
     })();
-    return () => abort.current?.abort();
+
+    return () => {
+      cancelled = true;
+      abort.current?.abort();
+    };
   }, [handleError, openSession, startChat]);
 
+  /** Creates a new chat, with or without a database connection. */
   const newChat = useCallback(
-    async (connectionId: string) => {
+    async (connectionId: string | null) => {
       try {
         await startChat(connectionId);
       } catch (err) {
@@ -88,53 +125,87 @@ export function useWorkspace() {
   const addConnection = useCallback(
     async (connection: Connection) => {
       setConnections((prev) => [...prev, connection]);
-      await newChat(connection.id); // ready to chat immediately
+
+      // Keep the existing database-chat behavior.
+      await newChat(connection.id);
     },
     [newChat],
   );
 
   const send = useCallback(
     async (question: string) => {
-      if (connections.length === 0) return;
+      if (!question.trim()) return;
+
       setError(null);
       setBusy(true);
-      setProgress("Starting…");
+      setProgress("Starting...");
+
       let sessionId = activeId;
+
       try {
-        if (!sessionId) sessionId = await startChat(connections[connections.length - 1].id);
+        // Create a health chat session if none is currently selected.
+        if (!sessionId) {
+          sessionId = await startChat(null);
+        }
       } catch (err) {
         setBusy(false);
         setProgress(null);
-        return handleError(err);
+        handleError(err);
+        return;
       }
+
       const targetId = sessionId;
+
       setMessages((prev) => [
         ...prev,
         {
-          id: `tmp-${Date.now()}`, session_id: targetId, seq: prev.length + 1, role: "user", content: question, query: null,
-          result: null, attempts: null, status: "ok", created_at: new Date().toISOString(),
+          id: `tmp-${Date.now()}`,
+          session_id: targetId,
+          seq: prev.length + 1,
+          role: "user",
+          content: question,
+          query: null,
+          result: null,
+          attempts: null,
+          status: "ok",
+          created_at: new Date().toISOString(),
         },
       ]);
+
       abort.current = new AbortController();
+
       try {
         await streamChat(
           targetId,
           question,
           (event) => {
-            if (event.type === "done") setMessages((prev) => [...prev, event.message]);
-            else if (event.type === "status" || event.type === "retrying") setProgress(event.message);
-            else if (event.type === "attempt_failed") setProgress(`Attempt failed (${event.stage}), correcting…`);
+            if (event.type === "done") {
+              setMessages((prev) => [...prev, event.message]);
+            } else if (
+              event.type === "status" ||
+              event.type === "retrying"
+            ) {
+              setProgress(event.message);
+            } else if (event.type === "attempt_failed") {
+              setProgress(
+                `Attempt failed (${event.stage}), correcting...`,
+              );
+            }
           },
           abort.current.signal,
         );
+
         setSessions(await api.sessions());
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
-          // The server saves a "stopped" reply on disconnect; reload so the UI matches it.
+          // Reload the session after the server saves the stopped reply.
           await openSession(targetId);
         } else {
-          // Roll back the optimistic user bubble when the request was rejected up front.
-          if (err instanceof ApiError) setMessages((prev) => prev.slice(0, -1));
+          // Roll back the optimistic user message if the request was rejected.
+          if (err instanceof ApiError) {
+            setMessages((prev) => prev.slice(0, -1));
+          }
+
           handleError(err);
         }
       } finally {
@@ -142,14 +213,16 @@ export function useWorkspace() {
         setProgress(null);
       }
     },
-    [activeId, connections, handleError, openSession, startChat],
+    [activeId, handleError, openSession, startChat],
   );
 
   const removeSession = useCallback(
     async (id: string) => {
       try {
         await api.deleteSession(id);
+
         setSessions((prev) => prev.filter((s) => s.id !== id));
+
         if (id === activeId) {
           setActiveId(null);
           setMessages([]);
@@ -164,15 +237,27 @@ export function useWorkspace() {
 
   const removeConnection = useCallback(
     async (id: string) => {
-      if (!confirm("Delete this database and all of its chats?")) return;
+      if (!confirm("Delete this database and all of its chats?")) {
+        return;
+      }
+
       try {
         await api.deleteConnection(id);
+
         setConnections((prev) => prev.filter((c) => c.id !== id));
-        const removed = sessions.filter((s) => s.connection_id === id).map((s) => s.id);
-        setSessions((prev) => prev.filter((s) => s.connection_id !== id));
+
+        const removed = sessions
+          .filter((s) => s.connection_id === id)
+          .map((s) => s.id);
+
+        setSessions((prev) =>
+          prev.filter((s) => s.connection_id !== id),
+        );
+
         if (activeId && removed.includes(activeId)) {
           setActiveId(null);
           setMessages([]);
+          localStorage.removeItem(ACTIVE_KEY);
         }
       } catch (err) {
         handleError(err);
@@ -183,14 +268,31 @@ export function useWorkspace() {
 
   const logout = useCallback(async () => {
     await api.logout().catch(() => undefined);
+
     localStorage.removeItem(ACTIVE_KEY);
     router.replace("/login");
   }, [router]);
 
-  const stop = useCallback(() => abort.current?.abort(), []);
+  const stop = useCallback(() => {
+    abort.current?.abort();
+  }, []);
 
   return {
-    user, connections, sessions, activeId, messages, progress, busy, error,
-    openSession, newChat, addConnection, send, stop, removeSession, removeConnection, logout,
+    user,
+    connections,
+    sessions,
+    activeId,
+    messages,
+    progress,
+    busy,
+    error,
+    openSession,
+    newChat,
+    addConnection,
+    send,
+    stop,
+    removeSession,
+    removeConnection,
+    logout,
   };
 }

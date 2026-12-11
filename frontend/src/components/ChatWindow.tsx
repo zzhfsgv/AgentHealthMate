@@ -14,18 +14,32 @@ interface Props {
   onStop: () => void;
 }
 
-export default function ChatWindow({ messages, progress, busy, disabled, error, onSend, onStop }: Props) {
+export default function ChatWindow({
+  messages,
+  progress,
+  busy,
+  disabled,
+  error,
+  onSend,
+  onStop,
+}: Props) {
   const [input, setInput] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    bottom.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "end",
+    });
   }, [messages, progress]);
 
   function submit(e: FormEvent) {
     e.preventDefault();
+
     const question = input.trim();
-    if (!question || busy) return;
+
+    if (!question || busy || disabled) return;
+
     setInput("");
     onSend(question);
   }
@@ -34,33 +48,57 @@ export default function ChatWindow({ messages, progress, busy, disabled, error, 
     <section className="chat">
       <div className="messages">
         <div className="messages-inner">
-          {messages.length === 0 && !disabled && <p className="muted center">Ask anything about your data.</p>}
-          {disabled && <p className="muted center">Add a database in the sidebar to start chatting.</p>}
-          {messages.map((m) => <MessageView key={m.id} message={m} />)}
+          {messages.length === 0 && !disabled && (
+            <p className="muted center">
+              你好！可以直接询问你的睡眠、体重、运动和心率情况。
+            </p>
+          )}
+
+          {messages.map((m) => (
+            <MessageView key={m.id} message={m} />
+          ))}
+
           {busy && (
             <div className="msg assistant">
               <div className="bubble skeleton">
-                <span className="spinner" /> {progress ?? "Thinking…"}
+                <span className="spinner" />{" "}
+                {progress ?? "正在思考..."}
               </div>
             </div>
           )}
-          {error && <p className="error center" role="alert">{error}</p>}
+
+          {error && (
+            <p className="error center" role="alert">
+              {error}
+            </p>
+          )}
+
           <div ref={bottom} />
         </div>
       </div>
+
       <form onSubmit={submit} className="composer">
         <div className="composer-inner">
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask about your database…"
+            placeholder="例如：分析我最近的睡眠情况..."
             maxLength={2000}
             disabled={disabled || busy}
           />
+
           {busy ? (
-            <button type="button" className="secondary" onClick={onStop}>Stop</button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={onStop}
+            >
+              停止
+            </button>
           ) : (
-            <button disabled={disabled || !input.trim()}>Send</button>
+            <button disabled={disabled || !input.trim()}>
+              发送
+            </button>
           )}
         </div>
       </form>
